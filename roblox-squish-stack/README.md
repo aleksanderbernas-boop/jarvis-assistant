@@ -22,7 +22,21 @@ Coins, Best Stack and Rebirths.
 | `src/server/GameServer.server.lua` | ServerScriptService > **GameServer** | Script |
 | `src/client/SquishClient.client.lua` | StarterPlayer > StarterPlayerScripts > **SquishClient** | LocalScript |
 
-## Setup in Roblox Studio (copy and paste)
+## Fastest way: open the ready-made place
+`SquishStack.rbxlx` is a complete place with the scripts, a grass baseplate, a spawn point and lighting.
+
+1. Download `SquishStack.rbxlx` and double-click it (or in Studio: **File > Open from File**).
+2. Press **Play** to test.
+3. To put it on Roblox: **File > Publish to Roblox**, choose **Create new experience**, and give it a
+   name, description and genre.
+4. In the Creator Hub (create.roblox.com), open your experience to add an icon and thumbnails, then set it
+   to **Public** when you're ready for players.
+5. Back in Studio, enable **Game Settings > Security > Enable Studio Access to API Services** so saving
+   works when you test in Studio. Published servers save automatically.
+
+To rebuild the place after editing the scripts: `rojo build default.project.json -o SquishStack.rbxlx`.
+
+## Manual setup in Roblox Studio (copy and paste)
 1. Create a new place from the **Baseplate** template.
 2. In **ReplicatedStorage**, add a **Folder** named `Shared`. Inside it, add a **ModuleScript** named `Config`
    and paste in `Config.lua`.

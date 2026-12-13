@@ -1,0 +1,1347 @@
+<roblox version="4">
+  <Item class="Lighting" referent="0">
+    <Properties>
+      <string name="Name">Lighting</string>
+      <Color3 name="Ambient">
+        <R>0.55</R>
+        <G>0.5</G>
+        <B>0.6</B>
+      </Color3>
+      <float name="Brightness">2.5</float>
+      <float name="ClockTime">14.5</float>
+      <Color3 name="OutdoorAmbient">
+        <R>0.7</R>
+        <G>0.65</G>
+        <B>0.75</B>
+      </Color3>
+    </Properties>
+  </Item>
+  <Item class="ReplicatedStorage" referent="1">
+    <Properties>
+      <string name="Name">ReplicatedStorage</string>
+    </Properties>
+    <Item class="Folder" referent="2">
+      <Properties>
+        <string name="Name">Shared</string>
+      </Properties>
+      <Item class="ModuleScript" referent="3">
+        <Properties>
+          <string name="Name">Config</string>
+          <string name="Source"><![CDATA[-- Squish Stack: shared configuration (ModuleScript)
+-- Place in: ReplicatedStorage > Shared > Config
+-- Tweak numbers here to balance the game; both server and client read this file.
+
+local Config = {}
+
+Config.GameName = "Squish Stack"
+
+Config.Plot = {
+	Origin = Vector3.new(0, 0, 60), -- first plot center (keeps plots clear of the default spawn)
+	Spacing = 40, -- distance between plots along X
+	GroundSize = Vector3.new(26, 1, 26),
+	PedestalSize = Vector3.new(7, 1, 7),
+}
+
+Config.Drop = {
+	FallHeight = 10, -- studs a squishy falls (client animation only)
+}
+
+-- Squishy types. `value` = coins each one adds to the stack; `cost` = coins to unlock.
+-- shape: "Block" or "Sphere" (spheres use a SpecialMesh so they can squash non-uniformly).
+Config.Squishies = {
+	{ id = "Butter", name = "Butter Block", color = Color3.fromRGB(255, 225, 120), size = Vector3.new(4, 1.4, 3), shape = "Block", value = 1, cost = 0 },
+	{ id = "Mochi", name = "Strawberry Mochi", color = Color3.fromRGB(255, 182, 200), size = Vector3.new(3.6, 2, 3.6), shape = "Sphere", value = 3, cost = 100 },
+	{ id = "Jelly", name = "Lime Jelly", color = Color3.fromRGB(150, 235, 140), size = Vector3.new(3.8, 1.8, 3.8), shape = "Block", value = 8, cost = 600, material = "Glass", transparency = 0.2 },
+	{ id = "Marshmallow", name = "Toasty Marshmallow", color = Color3.fromRGB(255, 240, 225), size = Vector3.new(3.4, 2.4, 3.4), shape = "Block", value = 20, cost = 3500 },
+	{ id = "Cloud", name = "Cotton Cloud", color = Color3.fromRGB(190, 220, 255), size = Vector3.new(4.4, 2, 4.4), shape = "Sphere", value = 60, cost = 20000 },
+	{ id = "Galaxy", name = "Galaxy Goo", color = Color3.fromRGB(150, 110, 255), size = Vector3.new(4, 2, 4), shape = "Sphere", value = 200, cost = 150000, material = "Neon" },
+}
+
+function Config.GetSquishy(id)
+	for _, def in ipairs(Config.Squishies) do
+		if def.id == id then
+			return def
+		end
+	end
+	return nil
+end
+
+-- Upgrade formulas -----------------------------------------------------------
+
+function Config.Capacity(level)
+	return 8 + level * 4
+end
+
+function Config.Cooldown(level) -- seconds between manual drops
+	return math.max(0.08, 0.5 * 0.88 ^ level)
+end
+
+function Config.AutoRate(level) -- automatic drops per second
+	return level * 0.5
+end
+
+function Config.ValueMult(level, rebirths)
+	return (1 + 0.25 * level) * (1 + 0.5 * rebirths)
+end
+
+function Config.Payout(stackValue, height, mult)
+	-- taller stacks are worth more: +10% per squishy in the stack
+	return math.floor(stackValue * (1 + 0.1 * height) * mult)
+end
+
+function Config.RebirthCost(rebirths)
+	return 50000 * 4 ^ rebirths
+end
+
+Config.UpgradeOrder = { "Capacity", "Speed", "Value", "Auto", "AutoSquish" }
+
+Config.Upgrades = {
+	Capacity = {
+		name = "Taller Stack",
+		baseCost = 15,
+		growth = 1.5,
+		maxLevel = 40,
+		describe = function(l)
+			return string.format("Max stack %d -> %d", Config.Capacity(l), Config.Capacity(l + 1))
+		end,
+	},
+	Speed = {
+		name = "Quick Hands",
+		baseCost = 25,
+		growth = 1.6,
+		maxLevel = 20,
+		describe = function(l)
+			return string.format("Drop delay %.2fs -> %.2fs", Config.Cooldown(l), Config.Cooldown(l + 1))
+		end,
+	},
+	Value = {
+		name = "Extra Squishy",
+		baseCost = 50,
+		growth = 1.7,
+		maxLevel = 50,
+		describe = function(l)
+			return string.format("Value x%.2f -> x%.2f", 1 + 0.25 * l, 1 + 0.25 * (l + 1))
+		end,
+	},
+	Auto = {
+		name = "Auto Dropper",
+		baseCost = 200,
+		growth = 1.8,
+		maxLevel = 20,
+		describe = function(l)
+			return string.format("Auto %.1f/s -> %.1f/s", Config.AutoRate(l), Config.AutoRate(l + 1))
+		end,
+	},
+	AutoSquish = {
+		name = "Auto Squish",
+		baseCost = 2500,
+		growth = 1,
+		maxLevel = 1,
+		describe = function(_)
+			return "Squishes your stack automatically when full"
+		end,
+	},
+}
+
+function Config.UpgradeCost(id, level)
+	local def = Config.Upgrades[id]
+	return math.floor(def.baseCost * def.growth ^ level)
+end
+
+-- Sounds ---------------------------------------------------------------------
+-- Paste asset ids from the Creator Store (Toolbox > Audio, search "squish", "slime",
+-- "pop", "bubble"). Format: "rbxassetid://123456789". Empty = silent.
+Config.Sounds = {
+	Drop = "", -- plays when a squishy lands
+	Squish = "", -- plays when a stack is squished/sold
+	Buy = "", -- plays on purchases
+	Click = "", -- UI button press
+}
+
+-- Number formatting: 1234 -> "1.2K"
+local SUFFIXES = { "", "K", "M", "B", "T", "Qa", "Qi", "Sx" }
+function Config.Format(n)
+	n = math.floor(n)
+	if n < 1000 then
+		return tostring(n)
+	end
+	local i = 1
+	local v = n
+	while v >= 1000 and i < #SUFFIXES do
+		v = v / 1000
+		i += 1
+	end
+	return string.format("%.1f%s", v, SUFFIXES[i])
+end
+
+return Config
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="ServerScriptService" referent="4">
+    <Properties>
+      <string name="Name">ServerScriptService</string>
+    </Properties>
+    <Item class="Script" referent="5">
+      <Properties>
+        <string name="Name">GameServer</string>
+        <token name="RunContext">0</token>
+        <string name="Source"><![CDATA[-- Squish Stack: server (Script)
+-- Place in: ServerScriptService > GameServer
+-- Server is authoritative: it owns coins, upgrades, cooldowns and the stack parts.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DataStoreService = game:GetService("DataStoreService")
+local RunService = game:GetService("RunService")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+
+-- Remotes ---------------------------------------------------------------------
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+remotes.Parent = ReplicatedStorage
+
+local function makeRemote(name)
+	local r = Instance.new("RemoteEvent")
+	r.Name = name
+	r.Parent = remotes
+	return r
+end
+
+local ClientReady = makeRemote("ClientReady")
+local DropRequest = makeRemote("DropRequest")
+local SquishRequest = makeRemote("SquishRequest")
+local BuyUpgrade = makeRemote("BuyUpgrade")
+local BuySquishy = makeRemote("BuySquishy")
+local RebirthRequest = makeRemote("RebirthRequest")
+local StateChanged = makeRemote("StateChanged")
+local Dropped = makeRemote("Dropped")
+local Squished = makeRemote("Squished")
+
+-- Data ------------------------------------------------------------------------
+local store
+do
+	local ok, result = pcall(function()
+		return DataStoreService:GetDataStore("SquishStack_v1")
+	end)
+	if ok then
+		store = result
+	else
+		warn("[SquishStack] DataStore unavailable, progress will not save:", result)
+	end
+end
+
+local function defaultData()
+	return {
+		coins = 0,
+		best = 0,
+		rebirths = 0,
+		totalSquished = 0,
+		upgrades = { Capacity = 0, Speed = 0, Value = 0, Auto = 0, AutoSquish = 0 },
+		owned = { Butter = true },
+		equipped = "Butter",
+	}
+end
+
+local function reconcile(data, template)
+	for k, v in pairs(template) do
+		if data[k] == nil then
+			data[k] = if type(v) == "table" then table.clone(v) else v
+		elseif type(v) == "table" and type(data[k]) == "table" then
+			reconcile(data[k], v)
+		end
+	end
+	return data
+end
+
+local function dataKey(player)
+	return "u_" .. player.UserId
+end
+
+local function loadData(player)
+	if not store then
+		return defaultData(), false
+	end
+	for _ = 1, 3 do
+		local ok, result = pcall(store.GetAsync, store, dataKey(player))
+		if ok then
+			local data = if type(result) == "table" then result else {}
+			return reconcile(data, defaultData()), true
+		end
+		warn("[SquishStack] load failed for", player.Name, result)
+		task.wait(1)
+	end
+	-- Don't save over real data we failed to read.
+	return defaultData(), false
+end
+
+local function saveData(player, session)
+	if not store or not session.loadOk then
+		return
+	end
+	for _ = 1, 3 do
+		local ok, err = pcall(store.SetAsync, store, dataKey(player), session.data)
+		if ok then
+			return
+		end
+		warn("[SquishStack] save failed for", player.Name, err)
+		task.wait(1)
+	end
+end
+
+-- Plots -----------------------------------------------------------------------
+local plotsFolder = Instance.new("Folder")
+plotsFolder.Name = "Plots"
+plotsFolder.Parent = workspace
+
+local plotSlots = {} -- slot index -> player
+local sessions = {} -- player -> session
+
+local function makePart(props)
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Material = Enum.Material.SmoothPlastic
+	for k, v in pairs(props) do
+		p[k] = v
+	end
+	return p
+end
+
+local function createPlot(player)
+	local slot = 1
+	while plotSlots[slot] do
+		slot += 1
+	end
+	plotSlots[slot] = player
+
+	local center = Config.Plot.Origin + Vector3.new((slot - 1) * Config.Plot.Spacing, 0, 0)
+	local model = Instance.new("Model")
+	model.Name = player.Name .. "_Plot"
+
+	local ground = makePart({
+		Name = "Ground",
+		Size = Config.Plot.GroundSize,
+		Position = center + Vector3.new(0, Config.Plot.GroundSize.Y / 2, 0),
+		Color = Color3.fromRGB(255, 240, 246),
+		Parent = model,
+	})
+
+	local pedestal = makePart({
+		Name = "Pedestal",
+		Size = Config.Plot.PedestalSize,
+		Position = ground.Position + Vector3.new(0, (ground.Size.Y + Config.Plot.PedestalSize.Y) / 2, 0),
+		Color = Color3.fromRGB(255, 196, 214),
+		Parent = model,
+	})
+
+	local post = makePart({
+		Name = "SignPost",
+		Size = Vector3.new(1, 8, 1),
+		Position = center + Vector3.new(-11, 5, -11),
+		Color = Color3.fromRGB(200, 160, 255),
+		Parent = model,
+	})
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Size = UDim2.fromOffset(220, 70)
+	billboard.StudsOffset = Vector3.new(0, 6, 0)
+	billboard.AlwaysOnTop = false
+	billboard.MaxDistance = 150
+	billboard.Parent = post
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Label"
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.FredokaOne
+	label.TextScaled = true
+	label.TextColor3 = Color3.new(1, 1, 1)
+	label.TextStrokeTransparency = 0.3
+	label.Text = player.DisplayName
+	label.Parent = billboard
+
+	local stackFolder = Instance.new("Folder")
+	stackFolder.Name = "Stack"
+	stackFolder.Parent = model
+
+	model.Parent = plotsFolder
+
+	return {
+		slot = slot,
+		model = model,
+		center = center,
+		pedestal = pedestal,
+		baseTop = pedestal.Position.Y + pedestal.Size.Y / 2,
+		sign = label,
+		stackFolder = stackFolder,
+	}
+end
+
+local function teleportToPlot(player, session)
+	local character = player.Character
+	if not character then
+		return
+	end
+	local root = character:WaitForChild("HumanoidRootPart", 5)
+	if not root then
+		return
+	end
+	local c = session.plot.center
+	local pos = c + Vector3.new(0, 4, 9)
+	character:PivotTo(CFrame.lookAt(pos, Vector3.new(c.X, pos.Y, c.Z)))
+end
+
+-- State -----------------------------------------------------------------------
+local function buildState(s)
+	local d = s.data
+	local mult = Config.ValueMult(d.upgrades.Value, d.rebirths)
+	return {
+		coins = d.coins,
+		best = d.best,
+		rebirths = d.rebirths,
+		upgrades = table.clone(d.upgrades),
+		owned = table.clone(d.owned),
+		equipped = d.equipped,
+		stackCount = #s.stack,
+		capacity = Config.Capacity(d.upgrades.Capacity),
+		payout = Config.Payout(s.stackValue, #s.stack, mult),
+		cooldown = Config.Cooldown(d.upgrades.Speed),
+		multiplier = mult,
+		rebirthCost = Config.RebirthCost(d.rebirths),
+	}
+end
+
+local function refresh(player, s)
+	local ls = player:FindFirstChild("leaderstats")
+	if ls then
+		ls.Coins.Value = s.data.coins
+		ls["Best Stack"].Value = s.data.best
+		ls.Rebirths.Value = s.data.rebirths
+	end
+	s.plot.sign.Text = string.format("%s\nStack %d  |  Best %d", player.DisplayName, #s.stack, s.data.best)
+	StateChanged:FireClient(player, buildState(s))
+end
+
+-- Stack logic -----------------------------------------------------------------
+local function dropSquishy(player, s)
+	if s.squishing then
+		return false
+	end
+	local d = s.data
+	if #s.stack >= Config.Capacity(d.upgrades.Capacity) then
+		return false
+	end
+	local def = Config.GetSquishy(d.equipped) or Config.Squishies[1]
+
+	local part = makePart({
+		Name = def.id,
+		Size = def.size,
+		Color = def.color,
+		Material = if def.material then Enum.Material[def.material] else Enum.Material.SmoothPlastic,
+		Transparency = def.transparency or 0,
+	})
+	if def.shape == "Sphere" then
+		local mesh = Instance.new("SpecialMesh")
+		mesh.MeshType = Enum.MeshType.Sphere
+		mesh.Parent = part
+	end
+
+	local p = s.plot.pedestal.Position
+	local jitter = Vector3.new((math.random() - 0.5) * 0.5, 0, (math.random() - 0.5) * 0.5)
+	local center = Vector3.new(p.X, s.stackTop + def.size.Y / 2, p.Z) + jitter
+	part.CFrame = CFrame.new(center) * CFrame.Angles(0, math.rad(math.random(-15, 15)), 0)
+	part:SetAttribute("OwnerId", player.UserId)
+	part.Parent = s.plot.stackFolder
+
+	s.stackTop += def.size.Y
+	s.stackValue += def.value
+	table.insert(s.stack, part)
+
+	Dropped:FireAllClients(part, part.CFrame, def.size, player.UserId)
+	refresh(player, s)
+	return true
+end
+
+local function clearStack(s)
+	for _, part in ipairs(s.stack) do
+		part:Destroy()
+	end
+	s.stack = {}
+	s.stackValue = 0
+	s.stackTop = s.plot.baseTop
+end
+
+local function squishStack(player, s)
+	if s.squishing or #s.stack == 0 then
+		return
+	end
+	s.squishing = true
+	s.fullSince = nil
+
+	local d = s.data
+	local height = #s.stack
+	local payout = Config.Payout(s.stackValue, height, Config.ValueMult(d.upgrades.Value, d.rebirths))
+	d.coins += payout
+	d.totalSquished += height
+	if height > d.best then
+		d.best = height
+	end
+
+	local parts = s.stack
+	s.stack = {}
+	s.stackValue = 0
+	s.stackTop = s.plot.baseTop
+
+	Squished:FireAllClients(parts, payout, player.UserId, s.plot.baseTop)
+	refresh(player, s)
+
+	task.delay(0.6, function()
+		for _, part in ipairs(parts) do
+			part:Destroy()
+		end
+		s.squishing = false
+	end)
+end
+
+-- Remote handlers -------------------------------------------------------------
+ClientReady.OnServerEvent:Connect(function(player)
+	local s = sessions[player]
+	if s then
+		refresh(player, s)
+	end
+end)
+
+DropRequest.OnServerEvent:Connect(function(player)
+	local s = sessions[player]
+	if not s then
+		return
+	end
+	local now = os.clock()
+	-- small tolerance for network jitter
+	if now - s.lastDrop < Config.Cooldown(s.data.upgrades.Speed) * 0.85 then
+		return
+	end
+	s.lastDrop = now
+	dropSquishy(player, s)
+end)
+
+SquishRequest.OnServerEvent:Connect(function(player)
+	local s = sessions[player]
+	if s then
+		squishStack(player, s)
+	end
+end)
+
+BuyUpgrade.OnServerEvent:Connect(function(player, id)
+	local s = sessions[player]
+	if not s or type(id) ~= "string" then
+		return
+	end
+	local def = Config.Upgrades[id]
+	if not def then
+		return
+	end
+	local level = s.data.upgrades[id] or 0
+	if level >= def.maxLevel then
+		return
+	end
+	local cost = Config.UpgradeCost(id, level)
+	if s.data.coins < cost then
+		return
+	end
+	s.data.coins -= cost
+	s.data.upgrades[id] = level + 1
+	refresh(player, s)
+end)
+
+BuySquishy.OnServerEvent:Connect(function(player, id)
+	local s = sessions[player]
+	if not s or type(id) ~= "string" then
+		return
+	end
+	local def = Config.GetSquishy(id)
+	if not def then
+		return
+	end
+	if not s.data.owned[id] then
+		if s.data.coins < def.cost then
+			return
+		end
+		s.data.coins -= def.cost
+		s.data.owned[id] = true
+	end
+	s.data.equipped = id
+	refresh(player, s)
+end)
+
+RebirthRequest.OnServerEvent:Connect(function(player)
+	local s = sessions[player]
+	if not s or s.squishing then
+		return
+	end
+	local d = s.data
+	if d.coins < Config.RebirthCost(d.rebirths) then
+		return
+	end
+	local fresh = defaultData()
+	d.rebirths += 1
+	d.coins = 0
+	d.upgrades = fresh.upgrades
+	d.owned = fresh.owned
+	d.equipped = fresh.equipped
+	clearStack(s)
+	refresh(player, s)
+end)
+
+-- Auto dropper / auto squish -------------------------------------------------
+RunService.Heartbeat:Connect(function(dt)
+	for player, s in pairs(sessions) do
+		local up = s.data.upgrades
+		local rate = Config.AutoRate(up.Auto)
+		if rate > 0 and not s.squishing then
+			s.autoAccum = math.min(s.autoAccum + dt * rate, 3)
+			while s.autoAccum >= 1 do
+				s.autoAccum -= 1
+				if not dropSquishy(player, s) then
+					s.autoAccum = 0
+					break
+				end
+			end
+		end
+		if up.AutoSquish > 0 and not s.squishing and #s.stack >= Config.Capacity(up.Capacity) then
+			-- let the full tower sit for a moment before it squishes
+			if not s.fullSince then
+				s.fullSince = os.clock()
+			elseif os.clock() - s.fullSince > 0.6 then
+				squishStack(player, s)
+			end
+		end
+	end
+end)
+
+-- Player lifecycle ------------------------------------------------------------
+local function onPlayerAdded(player)
+	local leaderstats = Instance.new("Folder")
+	leaderstats.Name = "leaderstats"
+	local coins = Instance.new("NumberValue")
+	coins.Name = "Coins"
+	coins.Parent = leaderstats
+	local best = Instance.new("IntValue")
+	best.Name = "Best Stack"
+	best.Parent = leaderstats
+	local rebirths = Instance.new("IntValue")
+	rebirths.Name = "Rebirths"
+	rebirths.Parent = leaderstats
+	leaderstats.Parent = player
+
+	local data, loadOk = loadData(player)
+	if not player.Parent then
+		return -- left while loading
+	end
+
+	local plot = createPlot(player)
+	local s = {
+		data = data,
+		loadOk = loadOk,
+		plot = plot,
+		stack = {},
+		stackValue = 0,
+		stackTop = plot.baseTop,
+		lastDrop = 0,
+		autoAccum = 0,
+		squishing = false,
+		fullSince = nil,
+	}
+	sessions[player] = s
+
+	player.CharacterAdded:Connect(function()
+		task.wait() -- let the default spawn finish first
+		teleportToPlot(player, s)
+	end)
+	if player.Character then
+		task.spawn(teleportToPlot, player, s)
+	end
+	refresh(player, s)
+end
+
+local function onPlayerRemoving(player)
+	local s = sessions[player]
+	if not s then
+		return
+	end
+	sessions[player] = nil
+	saveData(player, s)
+	plotSlots[s.plot.slot] = nil
+	s.plot.model:Destroy()
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+Players.PlayerRemoving:Connect(onPlayerRemoving)
+for _, player in ipairs(Players:GetPlayers()) do
+	task.spawn(onPlayerAdded, player)
+end
+
+-- Autosave every minute, and on shutdown.
+task.spawn(function()
+	while true do
+		task.wait(60)
+		for player, s in pairs(sessions) do
+			task.spawn(saveData, player, s)
+		end
+	end
+end)
+
+game:BindToClose(function()
+	local pending = 0
+	for player, s in pairs(sessions) do
+		pending += 1
+		task.spawn(function()
+			saveData(player, s)
+			pending -= 1
+		end)
+	end
+	local start = os.clock()
+	while pending > 0 and os.clock() - start < 25 do
+		task.wait(0.1)
+	end
+end)
+]]></string>
+      </Properties>
+    </Item>
+  </Item>
+  <Item class="StarterPlayer" referent="6">
+    <Properties>
+      <string name="Name">StarterPlayer</string>
+    </Properties>
+    <Item class="StarterPlayerScripts" referent="7">
+      <Properties>
+        <string name="Name">StarterPlayerScripts</string>
+      </Properties>
+      <Item class="LocalScript" referent="8">
+        <Properties>
+          <string name="Name">SquishClient</string>
+          <string name="Source"><![CDATA[-- Squish Stack: client (LocalScript)
+-- Place in: StarterPlayer > StarterPlayerScripts > SquishClient
+-- Builds the HUD, handles input, and plays the squash/bounce animations.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
+local Debris = game:GetService("Debris")
+
+local player = Players.LocalPlayer
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+
+local ClientReady = remotes:WaitForChild("ClientReady")
+local DropRequest = remotes:WaitForChild("DropRequest")
+local SquishRequest = remotes:WaitForChild("SquishRequest")
+local BuyUpgrade = remotes:WaitForChild("BuyUpgrade")
+local BuySquishy = remotes:WaitForChild("BuySquishy")
+local RebirthRequest = remotes:WaitForChild("RebirthRequest")
+local StateChanged = remotes:WaitForChild("StateChanged")
+local Dropped = remotes:WaitForChild("Dropped")
+local Squished = remotes:WaitForChild("Squished")
+
+local fmt = Config.Format
+local state = nil
+
+-- Palette
+local PINK = Color3.fromRGB(255, 150, 190)
+local YELLOW = Color3.fromRGB(255, 214, 102)
+local MINT = Color3.fromRGB(140, 225, 180)
+local LAVENDER = Color3.fromRGB(190, 160, 255)
+local GREY = Color3.fromRGB(170, 170, 180)
+local DARK = Color3.fromRGB(70, 50, 80)
+local PANEL = Color3.fromRGB(255, 248, 252)
+
+-- Sound -----------------------------------------------------------------------
+local function playSound(id, parent)
+	if not id or id == "" then
+		return
+	end
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.Volume = 0.6
+	s.PlaybackSpeed = 0.9 + math.random() * 0.25 -- small pitch variation keeps it satisfying
+	s.RollOffMaxDistance = 90
+	s.Parent = parent or SoundService
+	s:Play()
+	Debris:AddItem(s, 4)
+end
+
+-- UI helpers ------------------------------------------------------------------
+local function make(className, props, children)
+	local inst = Instance.new(className)
+	for k, v in pairs(props) do
+		if k ~= "Parent" then
+			inst[k] = v
+		end
+	end
+	for _, child in ipairs(children or {}) do
+		child.Parent = inst
+	end
+	if props.Parent then
+		inst.Parent = props.Parent
+	end
+	return inst
+end
+
+local function corner(r)
+	return make("UICorner", { CornerRadius = UDim.new(0, r or 14) })
+end
+
+local function stroke(color, thickness)
+	return make("UIStroke", {
+		Color = color or DARK,
+		Thickness = thickness or 3,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	})
+end
+
+local function label(props)
+	props.BackgroundTransparency = 1
+	props.Font = props.Font or Enum.Font.FredokaOne
+	props.TextColor3 = props.TextColor3 or DARK
+	props.TextScaled = true
+	return make("TextLabel", props)
+end
+
+local function button(props)
+	props.Font = Enum.Font.FredokaOne
+	props.TextColor3 = props.TextColor3 or Color3.new(1, 1, 1)
+	props.TextScaled = true
+	props.AutoButtonColor = false
+	local b = make("TextButton", props, {
+		corner(14),
+		stroke(DARK, 3),
+		make("UIScale", { Name = "Scale" }),
+		make("UIPadding", {
+			PaddingTop = UDim.new(0, 6),
+			PaddingBottom = UDim.new(0, 6),
+			PaddingLeft = UDim.new(0, 8),
+			PaddingRight = UDim.new(0, 8),
+		}),
+	})
+	return b
+end
+
+local function bounce(guiObject)
+	local scale = guiObject:FindFirstChild("Scale")
+	if not scale then
+		return
+	end
+	scale.Scale = 0.88
+	TweenService:Create(scale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+end
+
+-- Build HUD -------------------------------------------------------------------
+local gui = make("ScreenGui", {
+	Name = "SquishHUD",
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	Parent = player:WaitForChild("PlayerGui"),
+})
+
+-- Top: coins
+local topFrame = make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 10),
+	Size = UDim2.fromOffset(300, 74),
+	BackgroundColor3 = PANEL,
+	Parent = gui,
+}, { corner(18), stroke(DARK, 3), make("UIScale", { Name = "Scale" }) })
+
+local coinsLabel = label({
+	Position = UDim2.fromScale(0.05, 0.05),
+	Size = UDim2.fromScale(0.9, 0.6),
+	Text = "0 coins",
+	Parent = topFrame,
+})
+local multLabel = label({
+	Position = UDim2.fromScale(0.05, 0.62),
+	Size = UDim2.fromScale(0.9, 0.32),
+	Text = "",
+	TextColor3 = Color3.fromRGB(150, 110, 170),
+	Parent = topFrame,
+})
+
+-- Bottom: stack info + main buttons
+local bottom = make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -20),
+	Size = UDim2.fromOffset(440, 150),
+	BackgroundTransparency = 1,
+	Parent = gui,
+})
+
+local stackLabel = label({
+	Size = UDim2.new(1, 0, 0, 28),
+	Text = "Stack 0 / 8",
+	TextColor3 = Color3.new(1, 1, 1),
+	TextStrokeTransparency = 0.2,
+	Parent = bottom,
+})
+
+local barBack = make("Frame", {
+	Position = UDim2.fromOffset(0, 34),
+	Size = UDim2.new(1, 0, 0, 18),
+	BackgroundColor3 = PANEL,
+	Parent = bottom,
+}, { corner(9), stroke(DARK, 2) })
+local barFill = make("Frame", {
+	Size = UDim2.fromScale(0, 1),
+	BackgroundColor3 = PINK,
+	Parent = barBack,
+}, { corner(9) })
+
+local dropBtn = button({
+	Position = UDim2.fromOffset(0, 62),
+	Size = UDim2.new(0.5, -6, 0, 84),
+	BackgroundColor3 = YELLOW,
+	Text = "DROP [E]",
+	Parent = bottom,
+})
+local squishBtn = button({
+	Position = UDim2.new(0.5, 6, 0, 62),
+	Size = UDim2.new(0.5, -6, 0, 84),
+	BackgroundColor3 = PINK,
+	Text = "SQUISH! [Q]",
+	Parent = bottom,
+})
+
+-- Shop toggle + panel
+local shopToggle = button({
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -16, 0.5, -240),
+	Size = UDim2.fromOffset(120, 50),
+	BackgroundColor3 = LAVENDER,
+	Text = "SHOP",
+	Parent = gui,
+})
+
+local shop = make("Frame", {
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -16, 0.5, 20),
+	Size = UDim2.fromOffset(330, 440),
+	BackgroundColor3 = PANEL,
+	Visible = false,
+	Parent = gui,
+}, { corner(18), stroke(DARK, 3) })
+
+local list = make("ScrollingFrame", {
+	Position = UDim2.fromOffset(10, 10),
+	Size = UDim2.new(1, -20, 1, -20),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 6,
+	CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	Parent = shop,
+}, {
+	make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }),
+})
+
+local order = 0
+local function nextOrder()
+	order += 1
+	return order
+end
+
+local function header(text)
+	label({ Size = UDim2.new(1, -8, 0, 30), Text = text, LayoutOrder = nextOrder(), Parent = list })
+end
+
+local function row(color)
+	return make("Frame", {
+		Size = UDim2.new(1, -8, 0, 66),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		LayoutOrder = nextOrder(),
+		Parent = list,
+	}, { corner(12), stroke(color, 2) })
+end
+
+local upgradeRows = {}
+header("Upgrades")
+for _, id in ipairs(Config.UpgradeOrder) do
+	local def = Config.Upgrades[id]
+	local r = row(LAVENDER)
+	local title = label({
+		Position = UDim2.fromOffset(10, 6),
+		Size = UDim2.new(0.6, -10, 0, 26),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = def.name,
+		Parent = r,
+	})
+	local desc = label({
+		Position = UDim2.fromOffset(10, 36),
+		Size = UDim2.new(0.6, -10, 0, 20),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Font = Enum.Font.Gotham,
+		Text = "",
+		Parent = r,
+	})
+	local buy = button({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -8, 0.5, 0),
+		Size = UDim2.new(0.38, 0, 0, 46),
+		BackgroundColor3 = MINT,
+		Text = "",
+		Parent = r,
+	})
+	buy.Activated:Connect(function()
+		bounce(buy)
+		playSound(Config.Sounds.Buy)
+		BuyUpgrade:FireServer(id)
+	end)
+	upgradeRows[id] = { title = title, desc = desc, buy = buy }
+end
+
+local squishyRows = {}
+header("Squishies")
+for _, def in ipairs(Config.Squishies) do
+	local r = row(def.color)
+	make("Frame", {
+		Position = UDim2.fromOffset(10, 13),
+		Size = UDim2.fromOffset(40, 40),
+		BackgroundColor3 = def.color,
+		Parent = r,
+	}, { corner(if def.shape == "Sphere" then 20 else 8), stroke(DARK, 2) })
+	label({
+		Position = UDim2.fromOffset(58, 6),
+		Size = UDim2.new(0.62, -58, 0, 26),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = def.name,
+		Parent = r,
+	})
+	label({
+		Position = UDim2.fromOffset(58, 36),
+		Size = UDim2.new(0.62, -58, 0, 20),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Font = Enum.Font.Gotham,
+		Text = "Worth " .. fmt(def.value) .. " each",
+		Parent = r,
+	})
+	local buy = button({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -8, 0.5, 0),
+		Size = UDim2.new(0.36, 0, 0, 46),
+		BackgroundColor3 = MINT,
+		Text = "",
+		Parent = r,
+	})
+	buy.Activated:Connect(function()
+		bounce(buy)
+		playSound(Config.Sounds.Buy)
+		BuySquishy:FireServer(def.id)
+	end)
+	squishyRows[def.id] = { buy = buy, def = def }
+end
+
+header("Rebirth")
+local rebirthRow = row(YELLOW)
+local rebirthDesc = label({
+	Position = UDim2.fromOffset(10, 6),
+	Size = UDim2.new(0.6, -10, 1, -12),
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Font = Enum.Font.Gotham,
+	Text = "Reset coins, upgrades & squishies for +50% value forever",
+	TextWrapped = true,
+	Parent = rebirthRow,
+})
+local rebirthBtn = button({
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -8, 0.5, 0),
+	Size = UDim2.new(0.38, 0, 0, 46),
+	BackgroundColor3 = YELLOW,
+	Text = "",
+	Parent = rebirthRow,
+})
+rebirthBtn.Activated:Connect(function()
+	bounce(rebirthBtn)
+	RebirthRequest:FireServer()
+end)
+
+shopToggle.Activated:Connect(function()
+	bounce(shopToggle)
+	playSound(Config.Sounds.Click)
+	shop.Visible = not shop.Visible
+end)
+
+-- Update HUD from server state -----------------------------------------------
+local function setBuyable(btn, text, affordable, enabled)
+	btn.Text = text
+	btn.Active = enabled
+	btn.BackgroundColor3 = if not enabled then GREY elseif affordable then MINT else Color3.fromRGB(255, 170, 160)
+end
+
+local lastCoins = 0
+local function render()
+	if not state then
+		return
+	end
+	coinsLabel.Text = fmt(state.coins) .. " coins"
+	if state.coins > lastCoins then
+		bounce(topFrame)
+	end
+	lastCoins = state.coins
+	multLabel.Text = string.format("x%.2f value  |  %d rebirths  |  best %d", state.multiplier, state.rebirths, state.best)
+
+	stackLabel.Text = string.format("Stack %d / %d   |   Squish for %s", state.stackCount, state.capacity, fmt(state.payout))
+	local fill = if state.capacity > 0 then state.stackCount / state.capacity else 0
+	TweenService:Create(barFill, TweenInfo.new(0.15), { Size = UDim2.fromScale(math.clamp(fill, 0, 1), 1) }):Play()
+
+	local full = state.stackCount >= state.capacity
+	dropBtn.Text = if full then "FULL! [E]" else "DROP [E]"
+	dropBtn.BackgroundColor3 = if full then GREY else YELLOW
+	squishBtn.BackgroundColor3 = if state.stackCount > 0 then PINK else GREY
+
+	for id, r in pairs(upgradeRows) do
+		local def = Config.Upgrades[id]
+		local level = state.upgrades[id] or 0
+		r.title.Text = string.format("%s  (Lv %d/%d)", def.name, level, def.maxLevel)
+		if level >= def.maxLevel then
+			r.desc.Text = "Maxed!"
+			setBuyable(r.buy, "MAX", false, false)
+		else
+			r.desc.Text = def.describe(level)
+			local cost = Config.UpgradeCost(id, level)
+			setBuyable(r.buy, fmt(cost), state.coins >= cost, true)
+		end
+	end
+
+	for id, r in pairs(squishyRows) do
+		if state.equipped == id then
+			setBuyable(r.buy, "EQUIPPED", false, false)
+		elseif state.owned[id] then
+			setBuyable(r.buy, "EQUIP", true, true)
+		else
+			setBuyable(r.buy, fmt(r.def.cost), state.coins >= r.def.cost, true)
+		end
+	end
+
+	setBuyable(rebirthBtn, fmt(state.rebirthCost), state.coins >= state.rebirthCost, true)
+	rebirthDesc.Text = string.format("Reset progress for x%.1f value forever", 1 + 0.5 * (state.rebirths + 1))
+end
+
+StateChanged.OnClientEvent:Connect(function(newState)
+	state = newState
+	render()
+end)
+
+-- Input -----------------------------------------------------------------------
+local holdingDrop = false
+local lastDropAt = 0
+
+local function tryDrop()
+	if not state or state.stackCount >= state.capacity then
+		return
+	end
+	local now = os.clock()
+	if now - lastDropAt < state.cooldown then
+		return
+	end
+	lastDropAt = now
+	DropRequest:FireServer()
+	bounce(dropBtn)
+end
+
+local function trySquish()
+	if not state or state.stackCount == 0 then
+		return
+	end
+	bounce(squishBtn)
+	SquishRequest:FireServer()
+end
+
+local function isPress(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+end
+
+dropBtn.InputBegan:Connect(function(input)
+	if isPress(input) then
+		holdingDrop = true
+		tryDrop()
+	end
+end)
+dropBtn.InputEnded:Connect(function(input)
+	if isPress(input) then
+		holdingDrop = false
+	end
+end)
+squishBtn.Activated:Connect(trySquish)
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.E or input.KeyCode == Enum.KeyCode.ButtonR2 then
+		holdingDrop = true
+		tryDrop()
+	elseif input.KeyCode == Enum.KeyCode.Q or input.KeyCode == Enum.KeyCode.ButtonX then
+		trySquish()
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.E or input.KeyCode == Enum.KeyCode.ButtonR2 then
+		holdingDrop = false
+	end
+end)
+
+-- Hold to keep dropping
+RunService.Heartbeat:Connect(function()
+	if holdingDrop then
+		tryDrop()
+	end
+end)
+
+-- Animations ------------------------------------------------------------------
+local function floatText(text)
+	local t = label({
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.45),
+		Size = UDim2.fromOffset(320, 70),
+		Text = text,
+		TextColor3 = YELLOW,
+		TextStrokeTransparency = 0,
+		Parent = gui,
+	})
+	TweenService:Create(t, TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Position = UDim2.fromScale(0.5, 0.3),
+		TextTransparency = 1,
+		TextStrokeTransparency = 1,
+	}):Play()
+	Debris:AddItem(t, 1.2)
+end
+
+-- Fall, squash flat, then wobble back to shape.
+Dropped.OnClientEvent:Connect(function(part, finalCF, size, _ownerId)
+	if not part or not part.Parent then
+		return
+	end
+	part.CFrame = finalCF + Vector3.new(0, Config.Drop.FallHeight, 0)
+	local fall = TweenService:Create(part, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { CFrame = finalCF })
+	fall.Completed:Connect(function()
+		if not part.Parent then
+			return
+		end
+		playSound(Config.Sounds.Drop, part)
+		local squashSize = Vector3.new(size.X * 1.3, size.Y * 0.55, size.Z * 1.3)
+		local squashCF = finalCF - Vector3.new(0, size.Y * 0.225, 0) -- keep the bottom on the stack
+		local squash = TweenService:Create(part, TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = squashSize,
+			CFrame = squashCF,
+		})
+		squash.Completed:Connect(function()
+			if part.Parent then
+				TweenService:Create(part, TweenInfo.new(0.5, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out), {
+					Size = size,
+					CFrame = finalCF,
+				}):Play()
+			end
+		end)
+		squash:Play()
+	end)
+	fall:Play()
+end)
+
+-- Whole tower pancakes down onto the pedestal.
+Squished.OnClientEvent:Connect(function(parts, payout, ownerId, baseTop)
+	for i, part in ipairs(parts) do
+		if part and part.Parent then
+			local s = part.Size
+			local pos = part.Position
+			TweenService:Create(part, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+				Size = Vector3.new(s.X * 1.5, 0.2, s.Z * 1.5),
+				CFrame = CFrame.new(pos.X, baseTop + 0.1 + i * 0.02, pos.Z),
+				Transparency = 0.4,
+			}):Play()
+		end
+	end
+	if ownerId == player.UserId then
+		playSound(Config.Sounds.Squish) -- non-positional: the parts are about to be destroyed
+		floatText("+" .. fmt(payout))
+	end
+end)
+
+ClientReady:FireServer()
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="Workspace" referent="9">
+    <Properties>
+      <string name="Name">Workspace</string>
+      <bool name="FilteringEnabled">true</bool>
+      <bool name="NeedsPivotMigration">false</bool>
+    </Properties>
+    <Item class="Part" referent="10">
+      <Properties>
+        <string name="Name">Baseplate</string>
+        <bool name="Anchored">true</bool>
+        <token name="BottomSurface">0</token>
+        <CoordinateFrame name="CFrame">
+          <X>0</X>
+          <Y>-8</Y>
+          <Z>0</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">10738590</Color3uint8>
+        <bool name="Locked">true</bool>
+        <token name="Material">1280</token>
+        <Vector3 name="size">
+          <X>512</X>
+          <Y>16</Y>
+          <Z>512</Z>
+        </Vector3>
+        <token name="TopSurface">0</token>
+      </Properties>
+    </Item>
+    <Item class="SpawnLocation" referent="11">
+      <Properties>
+        <string name="Name">SpawnLocation</string>
+        <bool name="Anchored">true</bool>
+        <token name="BottomSurface">0</token>
+        <CoordinateFrame name="CFrame">
+          <X>0</X>
+          <Y>0.5</Y>
+          <Z>0</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">16767467</Color3uint8>
+        <int name="Duration">0</int>
+        <Vector3 name="size">
+          <X>12</X>
+          <Y>1</Y>
+          <Z>12</Z>
+        </Vector3>
+        <token name="TopSurface">0</token>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>
