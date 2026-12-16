@@ -20,6 +20,7 @@ Coins, Best Stack and Rebirths.
 |---|---|---|
 | `src/shared/Config.lua` | ReplicatedStorage > **Shared** (Folder) > **Config** | ModuleScript |
 | `src/server/GameServer.server.lua` | ServerScriptService > **GameServer** | Script |
+| `src/server/World.server.lua` | ServerScriptService > **World** | Script |
 | `src/client/SquishClient.client.lua` | StarterPlayer > StarterPlayerScripts > **SquishClient** | LocalScript |
 
 ## Fastest way: open the ready-made place
@@ -54,6 +55,18 @@ saved data that it failed to load.
 ### Alternative: Rojo
 If you use [Rojo](https://rojo.space), `default.project.json` maps everything for you. Run `rojo serve` and
 connect from the Studio plugin.
+
+## World and gamepasses
+- **Dessert Meadow world** (`World.server.lua`): pastel pink-haze sky, soft clouds, bloom, lollipop trees,
+  glassy gumdrop bushes, bobbing floating clouds, a breathing giant mascot squishy with a title sign at spawn,
+  and paths to the plots. Recolor everything via `THEME` at the top of the file.
+- **Gamepasses** (shop > Gamepasses): 2x Coins, VIP (+50% coins and a gold name sign), Speedy Hands (2x drop speed)
+  and Auto Squish. To turn them on:
+  1. Publish the game first.
+  2. On create.roblox.com, open your experience > **Monetization > Passes > Create a Pass**, upload an image,
+     then open the pass's **Sales** tab, switch on **Item for Sale**, and set a Robux price.
+  3. Copy the pass's ID number into `Config.GamePasses` (replace the `0`), rebuild or re-paste, and publish again.
+  Until an ID is set, the button shows **SOON**.
 
 ## Make it yours
 - **Sounds (the ASMR part):** in `Config.Sounds`, paste audio ids from the Creator Store

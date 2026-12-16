@@ -119,6 +119,28 @@ function Config.UpgradeCost(id, level)
 	return math.floor(def.baseCost * def.growth ^ level)
 end
 
+-- Gamepasses -----------------------------------------------------------------
+-- Create each pass on create.roblox.com (your experience > Monetization > Passes),
+-- set its Robux price there, then paste its ID number here. id = 0 means "not set up yet".
+Config.GamePassOrder = { "DoubleCoins", "VIP", "SpeedyHands", "AutoSquish" }
+Config.GamePasses = {
+	DoubleCoins = { name = "2x Coins", desc = "Double every squish payout", id = 0, color = Color3.fromRGB(255, 214, 102) },
+	VIP = { name = "VIP", desc = "+50% coins and a golden name sign", id = 0, color = Color3.fromRGB(255, 190, 80) },
+	SpeedyHands = { name = "Speedy Hands", desc = "Drop squishies twice as fast", id = 0, color = Color3.fromRGB(140, 200, 255) },
+	AutoSquish = { name = "Auto Squish", desc = "Squish automatically when your stack is full", id = 0, color = Color3.fromRGB(255, 150, 190) },
+}
+
+function Config.PassMult(passes)
+	local m = 1
+	if passes.DoubleCoins then
+		m *= 2
+	end
+	if passes.VIP then
+		m *= 1.5
+	end
+	return m
+end
+
 -- Sounds ---------------------------------------------------------------------
 -- Paste asset ids from the Creator Store (Toolbox > Audio, search "squish", "slime",
 -- "pop", "bubble"). Format: "rbxassetid://123456789". Empty = silent.

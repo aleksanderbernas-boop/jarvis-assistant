@@ -13,6 +13,9 @@
     "ServerScriptService": {
       "GameServer": {
         "$path": "src/server/GameServer.server.lua"
+      },
+      "World": {
+        "$path": "src/server/World.server.lua"
       }
     },
     "StarterPlayer": {

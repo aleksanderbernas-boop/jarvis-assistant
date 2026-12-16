@@ -9,6 +9,7 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local Debris = game:GetService("Debris")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local player = Players.LocalPlayer
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
@@ -242,6 +243,43 @@ local function row(color)
 	}, { corner(12), stroke(color, 2) })
 end
 
+local passRows = {}
+header("Gamepasses")
+for _, key in ipairs(Config.GamePassOrder) do
+	local pass = Config.GamePasses[key]
+	local r = row(pass.color)
+	label({
+		Position = UDim2.fromOffset(10, 6),
+		Size = UDim2.new(0.6, -10, 0, 26),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = pass.name,
+		Parent = r,
+	})
+	label({
+		Position = UDim2.fromOffset(10, 36),
+		Size = UDim2.new(0.6, -10, 0, 20),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Font = Enum.Font.Gotham,
+		Text = pass.desc,
+		Parent = r,
+	})
+	local buy = button({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -8, 0.5, 0),
+		Size = UDim2.new(0.36, 0, 0, 46),
+		BackgroundColor3 = pass.color,
+		Text = if pass.id > 0 then "R$ BUY" else "SOON",
+		Parent = r,
+	})
+	buy.Activated:Connect(function()
+		bounce(buy)
+		if pass.id > 0 and not (state and state.passes and state.passes[key]) then
+			MarketplaceService:PromptGamePassPurchase(player, pass.id)
+		end
+	end)
+	passRows[key] = buy
+end
+
 local upgradeRows = {}
 header("Upgrades")
 for _, id in ipairs(Config.UpgradeOrder) do
@@ -398,6 +436,20 @@ local function render()
 			setBuyable(r.buy, "EQUIP", true, true)
 		else
 			setBuyable(r.buy, fmt(r.def.cost), state.coins >= r.def.cost, true)
+		end
+	end
+
+	for key, btn in pairs(passRows) do
+		local pass = Config.GamePasses[key]
+		if state.passes and state.passes[key] then
+			btn.Text = "OWNED"
+			btn.BackgroundColor3 = MINT
+		elseif pass.id > 0 then
+			btn.Text = "R$ BUY"
+			btn.BackgroundColor3 = pass.color
+		else
+			btn.Text = "SOON"
+			btn.BackgroundColor3 = GREY
 		end
 	end
 

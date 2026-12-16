@@ -6,6 +6,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DataStoreService = game:GetService("DataStoreService")
 local RunService = game:GetService("RunService")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 
@@ -206,10 +207,27 @@ local function teleportToPlot(player, session)
 	character:PivotTo(CFrame.lookAt(pos, Vector3.new(c.X, pos.Y, c.Z)))
 end
 
+-- Effective stats (upgrades x rebirths x gamepasses) -----------------------------
+local function totalMult(s)
+	return Config.ValueMult(s.data.upgrades.Value, s.data.rebirths) * Config.PassMult(s.passes)
+end
+
+local function dropCooldown(s)
+	local cd = Config.Cooldown(s.data.upgrades.Speed)
+	if s.passes.SpeedyHands then
+		cd /= 2
+	end
+	return cd
+end
+
+local function hasAutoSquish(s)
+	return s.data.upgrades.AutoSquish > 0 or s.passes.AutoSquish == true
+end
+
 -- State -----------------------------------------------------------------------
 local function buildState(s)
 	local d = s.data
-	local mult = Config.ValueMult(d.upgrades.Value, d.rebirths)
+	local mult = totalMult(s)
 	return {
 		coins = d.coins,
 		best = d.best,
@@ -220,7 +238,8 @@ local function buildState(s)
 		stackCount = #s.stack,
 		capacity = Config.Capacity(d.upgrades.Capacity),
 		payout = Config.Payout(s.stackValue, #s.stack, mult),
-		cooldown = Config.Cooldown(d.upgrades.Speed),
+		cooldown = dropCooldown(s),
+		passes = table.clone(s.passes),
 		multiplier = mult,
 		rebirthCost = Config.RebirthCost(d.rebirths),
 	}
@@ -233,6 +252,7 @@ local function refresh(player, s)
 		ls["Best Stack"].Value = s.data.best
 		ls.Rebirths.Value = s.data.rebirths
 	end
+	s.plot.sign.TextColor3 = if s.passes.VIP then Color3.fromRGB(255, 205, 60) else Color3.new(1, 1, 1)
 	s.plot.sign.Text = string.format("%s\nStack %d  |  Best %d", player.DisplayName, #s.stack, s.data.best)
 	StateChanged:FireClient(player, buildState(s))
 end
@@ -295,7 +315,7 @@ local function squishStack(player, s)
 
 	local d = s.data
 	local height = #s.stack
-	local payout = Config.Payout(s.stackValue, height, Config.ValueMult(d.upgrades.Value, d.rebirths))
+	local payout = Config.Payout(s.stackValue, height, totalMult(s))
 	d.coins += payout
 	d.totalSquished += height
 	if height > d.best then
@@ -333,7 +353,7 @@ DropRequest.OnServerEvent:Connect(function(player)
 	end
 	local now = os.clock()
 	-- small tolerance for network jitter
-	if now - s.lastDrop < Config.Cooldown(s.data.upgrades.Speed) * 0.85 then
+	if now - s.lastDrop < dropCooldown(s) * 0.85 then
 		return
 	end
 	s.lastDrop = now
@@ -423,7 +443,7 @@ RunService.Heartbeat:Connect(function(dt)
 				end
 			end
 		end
-		if up.AutoSquish > 0 and not s.squishing and #s.stack >= Config.Capacity(up.Capacity) then
+		if hasAutoSquish(s) and not s.squishing and #s.stack >= Config.Capacity(up.Capacity) then
 			-- let the full tower sit for a moment before it squishes
 			if not s.fullSince then
 				s.fullSince = os.clock()
@@ -466,8 +486,24 @@ local function onPlayerAdded(player)
 		autoAccum = 0,
 		squishing = false,
 		fullSince = nil,
+		passes = {}, -- gamepass key -> true
 	}
 	sessions[player] = s
+
+	-- Check gamepass ownership in the background (it's a web call).
+	task.spawn(function()
+		for key, pass in pairs(Config.GamePasses) do
+			if pass.id > 0 then
+				local ok, owns = pcall(MarketplaceService.UserOwnsGamePassAsync, MarketplaceService, player.UserId, pass.id)
+				if ok and owns then
+					s.passes[key] = true
+				end
+			end
+		end
+		if sessions[player] == s then
+			refresh(player, s)
+		end
+	end)
 
 	player.CharacterAdded:Connect(function()
 		task.wait() -- let the default spawn finish first
@@ -489,6 +525,20 @@ local function onPlayerRemoving(player)
 	plotSlots[s.plot.slot] = nil
 	s.plot.model:Destroy()
 end
+
+-- Unlock a pass right after it's bought in-game.
+MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, passId, purchased)
+	local s = sessions[player]
+	if not s or not purchased then
+		return
+	end
+	for key, pass in pairs(Config.GamePasses) do
+		if pass.id == passId then
+			s.passes[key] = true
+			refresh(player, s)
+		end
+	end
+end)
 
 Players.PlayerAdded:Connect(onPlayerAdded)
 Players.PlayerRemoving:Connect(onPlayerRemoving)
