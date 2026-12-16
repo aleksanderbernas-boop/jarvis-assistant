@@ -119,22 +119,74 @@
           "TopSurface": "Smooth",
           "BottomSurface": "Smooth"
         }
+      },
+      "Decor": {
+        "$path": "src/world/Decor.model.json"
       }
     },
     "Lighting": {
       "$properties": {
-        "ClockTime": 14.5,
+        "ClockTime": 15,
         "Brightness": 2.5,
         "Ambient": [
-          0.55,
-          0.5,
-          0.6
+          0.5882352941176471,
+          0.5098039215686274,
+          0.6274509803921569
         ],
         "OutdoorAmbient": [
-          0.7,
-          0.65,
-          0.75
-        ]
+          0.7450980392156863,
+          0.6666666666666666,
+          0.7843137254901961
+        ],
+        "EnvironmentDiffuseScale": 0.6,
+        "EnvironmentSpecularScale": 0.4
+      },
+      "Atmosphere": {
+        "$className": "Atmosphere",
+        "$properties": {
+          "Density": 0.32,
+          "Offset": 0.15,
+          "Color": [
+            1.0,
+            0.803921568627451,
+            0.9019607843137255
+          ],
+          "Decay": [
+            0.6666666666666666,
+            0.5882352941176471,
+            1.0
+          ],
+          "Glare": 0.4,
+          "Haze": 1.6
+        }
+      },
+      "Sky": {
+        "$className": "Sky",
+        "$properties": {
+          "SunAngularSize": 18,
+          "MoonAngularSize": 9,
+          "StarCount": 3000
+        }
+      },
+      "Bloom": {
+        "$className": "BloomEffect",
+        "$properties": {
+          "Intensity": 0.35,
+          "Size": 28,
+          "Threshold": 1.6
+        }
+      },
+      "ColorGrade": {
+        "$className": "ColorCorrectionEffect",
+        "$properties": {
+          "Saturation": 0.15,
+          "Contrast": 0.05,
+          "TintColor": [
+            1.0,
+            0.9647058823529412,
+            0.9803921568627451
+          ]
+        }
       }
     }
   }
